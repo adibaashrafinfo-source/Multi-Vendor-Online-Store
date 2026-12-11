@@ -2274,3 +2274,13 @@ a { color: inherit; text-decoration: none; }
   color: var(--color-text-primary);
   font-weight: var(--font-weight-semibold);
 }
+
+/* Preview mode (no DATABASE_URL) ------------------------------------------ */
+.preview-banner {
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
+  background: var(--color-brand-primary-tint);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}

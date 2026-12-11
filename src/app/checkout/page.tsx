@@ -6,16 +6,19 @@ import { getCart, summariseCart } from "@/lib/cart";
 import { formatTaka } from "@/lib/money";
 import CheckoutForm from "@/components/cart/CheckoutForm";
 import Footer from "@/components/home/Footer";
+import { isDemoMode, DEMO_NOTICE } from "@/lib/demo";
 
 // Checkout — design/layout-spec.md section 5.
 export const dynamic = "force-dynamic";
 
 export default async function CheckoutPage() {
-  const session = await getServerSession(authOptions);
+  // Preview mode (no DATABASE_URL) has no accounts, so the sign-in step is
+  // skipped and the form is shown disabled with a "preview only" notice.
+  const session = isDemoMode ? null : await getServerSession(authOptions);
 
   // Order.customerId is required, so an order always belongs to an account.
   // Guests can fill a cart; they sign in at this last step and come straight back.
-  if (!session?.user) {
+  if (!isDemoMode && !session?.user) {
     redirect(`/login?callbackUrl=${encodeURIComponent("/checkout")}`);
   }
 
@@ -44,8 +47,9 @@ export default async function CheckoutPage() {
 
         <div className="cart__layout">
           <CheckoutForm
-            defaultName={session.user.name ?? ""}
+            defaultName={session?.user?.name ?? ""}
             totalLabel={formatTaka(totals.totalMinor)}
+            previewNotice={isDemoMode ? DEMO_NOTICE : undefined}
           />
 
           <aside className="summary">

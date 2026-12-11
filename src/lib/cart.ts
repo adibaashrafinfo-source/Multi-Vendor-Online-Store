@@ -2,6 +2,13 @@ import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { toMinor } from "@/lib/money";
 import type { DiscountType } from "@prisma/client";
+import {
+  isDemoMode,
+  DEMO_CART_COOKIE,
+  demoProductById,
+  parseDemoCart,
+  type DemoCartLine,
+} from "@/lib/demo";
 
 /**
  * Cookie-backed cart. The browser stores only the cart id; quantities,
@@ -42,8 +49,42 @@ export function findCartById(cartId: string) {
   return prisma.cart.findUnique({ where: { id: cartId }, include: cartInclude });
 }
 
+/**
+ * Preview mode (no DATABASE_URL): builds a cart-shaped object from the demo
+ * cookie so summariseCart() and the cart/checkout pages work unchanged.
+ */
+export function demoCartFromLines(lines: DemoCartLine[]): CartWithItems | null {
+  if (lines.length === 0) return null;
+  const now = new Date();
+  const items = lines.flatMap((line) => {
+    const product = demoProductById(line.productId);
+    if (!product) return [];
+    return [
+      {
+        id: `demo-line-${product.id}`,
+        cartId: "demo",
+        productId: product.id,
+        quantity: Math.min(line.quantity, product.stock),
+        createdAt: now,
+        product: { ...product, images: product.images.slice(0, 1) },
+      },
+    ];
+  });
+  return {
+    id: "demo",
+    couponId: null,
+    coupon: null,
+    createdAt: now,
+    updatedAt: now,
+    items,
+  } as unknown as CartWithItems;
+}
+
 /** Reads the cart named by the cookie. Never creates one. */
 export async function getCart(): Promise<CartWithItems | null> {
+  if (isDemoMode) {
+    return demoCartFromLines(parseDemoCart(cookies().get(DEMO_CART_COOKIE)?.value));
+  }
   const cartId = cookies().get(CART_COOKIE)?.value;
   if (!cartId) return null;
   return findCartById(cartId);

@@ -2,11 +2,15 @@ import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import { isDemoMode, DEMO_AUTH_SECRET } from "@/lib/demo";
 
 // Role-based auth: one login form, role decided by what's in the DB.
 // Vendor accounts only work once Vendor.status === "APPROVED".
 export const authOptions: NextAuthOptions = {
   session: { strategy: "jwt" },
+  // Preview mode has no users, so a fixed secret only keeps next-auth from
+  // refusing to start; a real deployment must set NEXTAUTH_SECRET.
+  secret: process.env.NEXTAUTH_SECRET ?? (isDemoMode ? DEMO_AUTH_SECRET : undefined),
   pages: { signIn: "/login" },
   providers: [
     CredentialsProvider({
@@ -17,6 +21,7 @@ export const authOptions: NextAuthOptions = {
       },
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) return null;
+        if (isDemoMode) return null; // no accounts exist in preview mode
 
         const user = await prisma.user.findUnique({
           where: { email: credentials.email },

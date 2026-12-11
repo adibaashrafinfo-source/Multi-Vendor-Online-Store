@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { productCardInclude, PRODUCTS_PAGE_SIZE } from "@/lib/products";
 import { getSessionVendor } from "@/lib/vendor";
+import { isDemoMode, demoProductPage } from "@/lib/demo";
 
 // GET /api/products?category=&q=&page=  -> storefront product grid
 export async function GET(req: NextRequest) {
@@ -11,6 +12,11 @@ export async function GET(req: NextRequest) {
   const q = searchParams.get("q") || undefined;
   const page = Number(searchParams.get("page") || "1");
   const pageSize = PRODUCTS_PAGE_SIZE;
+
+  if (isDemoMode) {
+    const products = demoProductPage({ category, q, page, pageSize });
+    return NextResponse.json({ products, page, pageSize });
+  }
 
   const products = await prisma.product.findMany({
     where: {

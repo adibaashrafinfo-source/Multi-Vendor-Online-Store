@@ -19,9 +19,12 @@ const METHODS = [
 export default function CheckoutForm({
   defaultName,
   totalLabel,
+  previewNotice,
 }: {
   defaultName: string;
   totalLabel: string;
+  /** Set in preview mode (no database): orders can't be placed, so the button is disabled. */
+  previewNotice?: string;
 }) {
   const router = useRouter();
   const [method, setMethod] = useState<string>("COD");
@@ -30,6 +33,10 @@ export default function CheckoutForm({
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (previewNotice) {
+      setError(previewNotice);
+      return;
+    }
     setBusy(true);
     setError(null);
 
@@ -144,15 +151,21 @@ export default function CheckoutForm({
         )}
       </section>
 
-      {error && (
+      {previewNotice && <p className="checkout__note">{previewNotice}</p>}
+
+      {error && !previewNotice && (
         <p className="checkout__error" role="alert">
           {error}
         </p>
       )}
 
       <div className="checkout__submit">
-        <button type="submit" className="btn btn--primary checkout__place" disabled={busy}>
-          {busy ? "Placing order…" : `Place Order · ${totalLabel}`}
+        <button type="submit" className="btn btn--primary checkout__place" disabled={busy || !!previewNotice}>
+          {previewNotice
+            ? `Preview only · ${totalLabel}`
+            : busy
+              ? "Placing order…"
+              : `Place Order · ${totalLabel}`}
         </button>
       </div>
     </form>

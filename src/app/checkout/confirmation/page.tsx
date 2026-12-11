@@ -5,6 +5,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { toMinor, formatTaka } from "@/lib/money";
 import Footer from "@/components/home/Footer";
+import { isDemoMode } from "@/lib/demo";
 
 // Order confirmation — design/layout-spec.md section 6.
 export const dynamic = "force-dynamic";
@@ -14,6 +15,9 @@ export default async function ConfirmationPage({
 }: {
   searchParams: { order?: string };
 }) {
+  // Preview mode places no orders, so there is never one to confirm.
+  if (isDemoMode) notFound();
+
   const session = await getServerSession(authOptions);
   if (!session?.user) redirect("/login");
 

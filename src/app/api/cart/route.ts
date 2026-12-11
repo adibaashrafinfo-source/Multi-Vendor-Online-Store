@@ -4,9 +4,18 @@ import { prisma } from "@/lib/prisma";
 import {
   CART_COOKIE,
   cartCookieOptions,
+  demoCartFromLines,
   findCartById,
   summariseCart,
 } from "@/lib/cart";
+import {
+  isDemoMode,
+  DEMO_CART_COOKIE,
+  demoProductById,
+  parseDemoCart,
+  serialiseDemoCart,
+  type DemoCartLine,
+} from "@/lib/demo";
 
 /**
  * Cart API — cookie-stored cart id, rows in MySQL.
@@ -45,7 +54,43 @@ async function cartPayload(cartId: string | undefined) {
   return { cartId: cart?.id ?? null, ...totals };
 }
 
+// ---------------------------------------------------------------------------
+// Preview mode (no DATABASE_URL): the whole cart lives in a cookie.
+// ---------------------------------------------------------------------------
+
+function demoLines(req: NextRequest): DemoCartLine[] {
+  return parseDemoCart(req.cookies.get(DEMO_CART_COOKIE)?.value);
+}
+
+function demoResponse(lines: DemoCartLine[], status = 200) {
+  const res = NextResponse.json(
+    { cartId: lines.length ? "demo" : null, ...summariseCart(demoCartFromLines(lines)) },
+    { status }
+  );
+  res.cookies.set(DEMO_CART_COOKIE, serialiseDemoCart(lines), cartCookieOptions);
+  return res;
+}
+
+function demoSetQuantity(req: NextRequest, productId: string, quantity: number, add: boolean) {
+  const product = demoProductById(productId);
+  if (!product) {
+    return NextResponse.json({ error: "Product is not available" }, { status: 404 });
+  }
+  const lines = demoLines(req);
+  const line = lines.find((l) => l.productId === productId);
+  const nextQty = add ? (line?.quantity ?? 0) + quantity : quantity;
+  if (nextQty > product.stock) {
+    return NextResponse.json(
+      { error: `Only ${product.stock} left in stock`, stock: product.stock },
+      { status: 409 }
+    );
+  }
+  const rest = lines.filter((l) => l.productId !== productId);
+  return demoResponse(nextQty > 0 ? [...rest, { productId, quantity: nextQty }] : rest);
+}
+
 export async function GET(req: NextRequest) {
+  if (isDemoMode) return demoResponse(demoLines(req));
   return NextResponse.json(await cartPayload(cartIdFrom(req)));
 }
 
@@ -55,6 +100,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
   const { productId, quantity } = parsed.data;
+  if (isDemoMode) return demoSetQuantity(req, productId, quantity, true);
 
   const product = await prisma.product.findUnique({ where: { id: productId } });
   if (!product || !product.isActive) {
@@ -96,6 +142,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
   const { productId, quantity } = parsed.data;
+  if (isDemoMode) return demoSetQuantity(req, productId, quantity, false);
 
   const cartId = cartIdFrom(req);
   if (!cartId) return NextResponse.json({ error: "No cart" }, { status: 404 });
@@ -126,6 +173,8 @@ export async function DELETE(req: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
+  if (isDemoMode) return demoSetQuantity(req, parsed.data.productId, 0, false);
+
   const cartId = cartIdFrom(req);
   if (!cartId) return NextResponse.json({ error: "No cart" }, { status: 404 });
 

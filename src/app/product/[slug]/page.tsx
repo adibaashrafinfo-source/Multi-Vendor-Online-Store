@@ -9,6 +9,7 @@ import Collapsible from "@/components/product/Collapsible";
 import ReviewList, { type ReviewItem } from "@/components/product/ReviewList";
 import VendorProductsRail from "@/components/product/VendorProductsRail";
 import Footer from "@/components/home/Footer";
+import { isDemoMode, demoProductBySlug, demoProducts } from "@/lib/demo";
 
 // Product detail page — built to design/layout-spec.md section 3.
 export const dynamic = "force-dynamic";
@@ -24,9 +25,33 @@ const dateFmt = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
 });
 
-export default async function ProductPage({ params }: { params: { slug: string } }) {
-  const product = await prisma.product.findUnique({
-    where: { slug: params.slug },
+/** What this page reads from a product, whether it came from Prisma or the demo catalog. */
+type PdpProduct = {
+  id: string;
+  title: string;
+  description: string;
+  price: unknown;
+  compareAtPrice: unknown | null;
+  stock: number;
+  isActive: boolean;
+  vendorId: string;
+  images: { id: string; url: string }[];
+  vendor: { storeName: string; storeSlug: string };
+  category: { name: string; slug: string } | null;
+  reviews: {
+    id: string;
+    rating: number;
+    comment: string | null;
+    createdAt: Date;
+    customer: { name: string };
+  }[];
+};
+
+async function loadProduct(slug: string): Promise<PdpProduct | null> {
+  // Preview mode (no DATABASE_URL): read from the sample catalog.
+  if (isDemoMode) return demoProductBySlug(slug) ?? null;
+  return await prisma.product.findUnique({
+    where: { slug },
     include: {
       images: { orderBy: { sortOrder: "asc" } },
       vendor: true,
@@ -37,6 +62,10 @@ export default async function ProductPage({ params }: { params: { slug: string }
       },
     },
   });
+}
+
+export default async function ProductPage({ params }: { params: { slug: string } }) {
+  const product = await loadProduct(params.slug);
 
   if (!product || !product.isActive) notFound();
 
@@ -63,13 +92,19 @@ export default async function ProductPage({ params }: { params: { slug: string }
     customerName: r.customer.name,
   }));
 
-  const otherProducts = await prisma.product.findMany({
-    where: { vendorId: product.vendorId, isActive: true, NOT: { id: product.id } },
-    include: productCardInclude,
-    orderBy: { createdAt: "desc" },
-    take: 10,
-  });
-  const vendorProducts: ProductCardData[] = otherProducts.map(toProductCard);
+  const vendorProducts: ProductCardData[] = isDemoMode
+    ? demoProducts
+        .filter((p) => p.vendorId === product.vendorId && p.id !== product.id)
+        .slice(0, 10)
+        .map(toProductCard)
+    : (
+        await prisma.product.findMany({
+          where: { vendorId: product.vendorId, isActive: true, NOT: { id: product.id } },
+          include: productCardInclude,
+          orderBy: { createdAt: "desc" },
+          take: 10,
+        })
+      ).map(toProductCard);
 
   return (
     <>

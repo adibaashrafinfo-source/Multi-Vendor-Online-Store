@@ -3,6 +3,9 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { CART_COOKIE, discountForSubtotal, findCartById, summariseCart } from "@/lib/cart";
 import { toMinor } from "@/lib/money";
+import { isDemoMode } from "@/lib/demo";
+
+const DEMO_COUPON_ERROR = "Coupon codes aren't available in this preview.";
 
 /**
  * POST   apply a coupon to the current cart  { code }
@@ -16,6 +19,7 @@ import { toMinor } from "@/lib/money";
 const applySchema = z.object({ code: z.string().min(1).max(64) });
 
 export async function POST(req: NextRequest) {
+  if (isDemoMode) return NextResponse.json({ error: DEMO_COUPON_ERROR }, { status: 409 });
   const parsed = applySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
@@ -42,6 +46,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  if (isDemoMode) return NextResponse.json({ ok: true });
   const cartId = req.cookies.get(CART_COOKIE)?.value;
   if (!cartId) return NextResponse.json({ error: "No cart" }, { status: 404 });
   await prisma.cart.update({ where: { id: cartId }, data: { couponId: null } });

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { getCart, summariseCart } from "@/lib/cart";
+import { isDemoMode, demoCategories, DEMO_NOTICE } from "@/lib/demo";
 
 /**
  * Global sticky header — design/layout-spec.md section 1.
@@ -29,6 +30,9 @@ type HeaderCategory = { id: string; name: string; slug: string };
  * every route down with it: we log and fall back to an empty nav row.
  */
 async function getTopLevelCategories(): Promise<HeaderCategory[]> {
+  if (isDemoMode) {
+    return [...demoCategories].sort((a, b) => a.name.localeCompare(b.name));
+  }
   try {
     return await prisma.category.findMany({
       where: { parentId: null },
@@ -52,6 +56,7 @@ export default async function Header() {
 
   return (
     <header className="site-header">
+      {isDemoMode && <p className="preview-banner">{DEMO_NOTICE}</p>}
       <div className="site-header__row container">
         <Link href="/" className="site-header__wordmark">
           {WORDMARK}

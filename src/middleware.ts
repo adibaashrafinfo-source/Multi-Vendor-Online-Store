@@ -1,5 +1,6 @@
 import { withAuth } from "next-auth/middleware";
 import { NextResponse } from "next/server";
+import { isDemoMode, DEMO_AUTH_SECRET } from "@/lib/demo";
 
 // Route guard: /vendor/* needs role VENDOR, /admin/* needs role ADMIN.
 // Wrong role -> bounced to home instead of 403ing silently.
@@ -16,7 +17,11 @@ export default withAuth(
     }
     return NextResponse.next();
   },
-  { callbacks: { authorized: ({ token }) => !!token } }
+  {
+    callbacks: { authorized: ({ token }) => !!token },
+    // Same fallback as authOptions: preview mode has no accounts to sign in to.
+    secret: process.env.NEXTAUTH_SECRET ?? (isDemoMode ? DEMO_AUTH_SECRET : undefined),
+  }
 );
 
 export const config = {

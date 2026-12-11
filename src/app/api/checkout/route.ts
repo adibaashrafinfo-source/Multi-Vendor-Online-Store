@@ -5,6 +5,7 @@ import { z } from "zod";
 import { authOptions } from "@/lib/auth";
 import { CART_COOKIE, discountForSubtotal, findCartById } from "@/lib/cart";
 import { fromMinor, toMinor } from "@/lib/money";
+import { isDemoMode, DEMO_NOTICE } from "@/lib/demo";
 
 // Input shape adapted for Prompt 4: the buyer comes from the next-auth
 // session (never the request body — that was spoofable) and the line items
@@ -24,6 +25,9 @@ const DEFAULT_COMMISSION = Number(process.env.DEFAULT_COMMISSION_PERCENT || 10);
 // so each vendor only ever sees their own OrderItems, and each line item
 // carries its own commission snapshot for payout accounting later.
 export async function POST(req: NextRequest) {
+  // Preview mode (no DATABASE_URL): nothing to write an order into.
+  if (isDemoMode) return NextResponse.json({ error: DEMO_NOTICE }, { status: 503 });
+
   const session = await getServerSession(authOptions);
   const customerId = (session?.user as { id?: string } | undefined)?.id;
   if (!customerId) {

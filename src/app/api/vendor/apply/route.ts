@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
+import { isDemoMode, DEMO_NOTICE } from "@/lib/demo";
 
 const applySchema = z.object({
   name: z.string().min(2),
@@ -16,6 +17,7 @@ const applySchema = z.object({
 // Self-signup: creates User(role=VENDOR) + Vendor(status=PENDING).
 // They cannot log in to /vendor until an admin approves from /admin/vendors.
 export async function POST(req: NextRequest) {
+  if (isDemoMode) return NextResponse.json({ error: DEMO_NOTICE }, { status: 503 });
   const parsed = applySchema.safeParse(await req.json());
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });

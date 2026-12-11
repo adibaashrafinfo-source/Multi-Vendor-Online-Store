@@ -12,6 +12,7 @@ import CategoryGrid, { type CategoryTile } from "@/components/home/CategoryGrid"
 import ProductGrid from "@/components/home/ProductGrid";
 import Footer from "@/components/home/Footer";
 import WelcomeModal from "@/components/home/WelcomeModal";
+import { isDemoMode, demoCategories, demoProducts } from "@/lib/demo";
 
 // Storefront homepage — sections and order come from design/layout-spec.md §2.
 export const dynamic = "force-dynamic";
@@ -27,7 +28,39 @@ function endOfTodayISO(): string {
   return end.toISOString();
 }
 
-export default async function HomePage() {
+type HomeData = {
+  gridProducts: ProductCardData[];
+  flashDeals: ProductCardData[];
+  stripCategories: CategoryStripItem[];
+  tileCategories: CategoryTile[];
+};
+
+/** Preview mode (no DATABASE_URL): the same sections, from the sample catalog. */
+function loadDemoHome(): HomeData {
+  const cards = demoProducts.slice(0, PRODUCTS_PAGE_SIZE).map(toProductCard);
+  const categories = [...demoCategories].sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    gridProducts: cards,
+    flashDeals: demoProducts
+      .filter((p) => p.compareAtPrice !== null)
+      .slice(0, 12)
+      .map(toProductCard)
+      .filter((p) => p.discountPct !== null),
+    stripCategories: categories.map(({ id, name, slug }) => ({ id, name, slug })),
+    tileCategories: categories.map((c) => {
+      const inCategory = demoProducts.filter((p) => p.categoryId === c.id);
+      return {
+        id: c.id,
+        name: c.name,
+        slug: c.slug,
+        imageUrl: inCategory[0]?.images[0]?.url ?? null,
+        productCount: inCategory.length,
+      };
+    }),
+  };
+}
+
+async function loadHome(): Promise<HomeData> {
   const [products, flashDealProducts, categories] = await Promise.all([
     prisma.product.findMany({
       where: { isActive: true },
@@ -80,6 +113,14 @@ export default async function HomePage() {
     imageUrl: c.products[0]?.images[0]?.url ?? null,
     productCount: c._count.products,
   }));
+
+  return { gridProducts, flashDeals, stripCategories, tileCategories };
+}
+
+export default async function HomePage() {
+  const { gridProducts, flashDeals, stripCategories, tileCategories } = isDemoMode
+    ? loadDemoHome()
+    : await loadHome();
 
   return (
     <>

@@ -1,0 +1,290 @@
+// Prisma schema — MySQL on your own cPanel hosting (no third-party DB)
+// Run: npx prisma migrate dev --name init   (local)
+//      npx prisma migrate deploy            (on server)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  VENDOR
+  ADMIN
+}
+
+enum VendorStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  BKASH
+  NAGAD
+  COD
+}
+
+enum PaymentStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  FAILED
+  REFUNDED
+}
+
+enum PayoutStatus {
+  UNPAID
+  PROCESSING
+  PAID
+}
+
+enum DiscountType {
+  PERCENT
+  FIXED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  phone        String?
+  passwordHash String
+  role         Role     @default(CUSTOMER)
+  createdAt    DateTime @default(now())
+
+  vendor  Vendor?
+  orders  Order[]
+  reviews Review[]
+
+  @@index([role])
+}
+
+model Vendor {
+  id            String       @id @default(cuid())
+  user          User         @relation(fields: [userId], references: [id])
+  userId        String       @unique
+  storeName     String
+  storeSlug     String       @unique
+  status        VendorStatus @default(PENDING)
+  commissionPct Decimal?     @db.Decimal(5, 2) // null = use DEFAULT_COMMISSION_PERCENT
+  phone         String
+  nid           String? // national ID / trade licence ref for approval
+  createdAt     DateTime     @default(now())
+  approvedAt    DateTime?
+
+  products   Product[]
+  orderItems OrderItem[]
+  payouts    Payout[]
+
+  @@index([status])
+}
+
+model Category {
+  id       String     @id @default(cuid())
+  name     String
+  slug     String     @unique
+  parentId String?
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children Category[] @relation("CategoryTree")
+  products Product[]
+}
+
+model Product {
+  id             String         @id @default(cuid())
+  vendor         Vendor         @relation(fields: [vendorId], references: [id])
+  vendorId       String
+  category       Category?      @relation(fields: [categoryId], references: [id])
+  categoryId     String?
+  title          String
+  slug           String         @unique
+  description    String         @db.Text
+  price          Decimal        @db.Decimal(10, 2)
+  compareAtPrice Decimal?       @db.Decimal(10, 2) // for "was X, now Y" deal badge
+  stock          Int            @default(0)
+  images         ProductImage[]
+  isActive       Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+
+  orderItems OrderItem[]
+  reviews    Review[]
+  cartItems  CartItem[]
+
+  @@index([vendorId])
+  @@index([categoryId])
+}
+
+model ProductImage {
+  id        String  @id @default(cuid())
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId String
+  url       String // served from /public/uploads or your cPanel file path
+  sortOrder Int     @default(0)
+}
+
+model Order {
+  id              String        @id @default(cuid())
+  customer        User          @relation(fields: [customerId], references: [id])
+  customerId      String
+  status          OrderStatus   @default(PENDING_PAYMENT)
+  paymentMethod   PaymentMethod
+  paymentStatus   PaymentStatus @default(PENDING_VERIFICATION)
+  shippingName    String
+  shippingPhone   String
+  shippingAddress String        @db.Text
+  subtotal        Decimal       @db.Decimal(10, 2)
+  deliveryFee     Decimal       @default(0) @db.Decimal(10, 2)
+  // Platform-funded: the discount comes out of commission, never out of
+  // OrderItem.vendorPayable. Vendors are paid the same with or without a
+  // coupon, so the commission snapshot on each line item stays untouched.
+  discount        Decimal       @default(0) @db.Decimal(10, 2)
+  coupon          Coupon?       @relation(fields: [couponId], references: [id])
+  couponId        String?
+  // Snapshot of the code as typed at order time, same reasoning as the
+  // commission snapshot on OrderItem: history must not move if a coupon is
+  // renamed or deleted later.
+  couponCode      String?
+  total           Decimal       @db.Decimal(10, 2)
+  createdAt       DateTime      @default(now())
+
+  items           OrderItem[]
+  courierBookings CourierBooking[]
+
+  @@index([customerId])
+  @@index([status])
+  @@index([couponId])
+}
+
+// One row per vendor's line item in an order — this is how one customer
+// cart splits into per-vendor fulfillment + per-vendor commission/payout.
+model OrderItem {
+  id            String  @id @default(cuid())
+  order         Order   @relation(fields: [orderId], references: [id])
+  orderId       String
+  product       Product @relation(fields: [productId], references: [id])
+  productId     String
+  vendor        Vendor  @relation(fields: [vendorId], references: [id])
+  vendorId      String
+  quantity      Int
+  unitPrice     Decimal @db.Decimal(10, 2)
+  lineTotal     Decimal @db.Decimal(10, 2)
+  commissionPct Decimal @db.Decimal(5, 2) // snapshot of the rate at sale time
+  commissionAmt Decimal @db.Decimal(10, 2)
+  vendorPayable Decimal @db.Decimal(10, 2) // lineTotal - commissionAmt
+  payout        Payout? @relation(fields: [payoutId], references: [id])
+  payoutId      String?
+
+  @@index([vendorId])
+  @@index([orderId])
+}
+
+// Admin batches a vendor's unpaid OrderItems into one Payout and marks it paid.
+model Payout {
+  id        String       @id @default(cuid())
+  vendor    Vendor       @relation(fields: [vendorId], references: [id])
+  vendorId  String
+  amount    Decimal      @db.Decimal(10, 2)
+  status    PayoutStatus @default(UNPAID)
+  method    String? // "bKash" | "Nagad" | "Bank transfer"
+  reference String? // transaction id admin enters once paid
+  createdAt DateTime     @default(now())
+  paidAt    DateTime?
+
+  items OrderItem[]
+
+  @@index([vendorId])
+}
+
+model CourierBooking {
+  id            String   @id @default(cuid())
+  order         Order    @relation(fields: [orderId], references: [id])
+  orderId       String
+  provider      String // "steadfast" | "pathao"
+  consignmentId String? // id returned by the courier API
+  status        String   @default("pending") // pending|booked|in_transit|delivered|returned
+  trackingUrl   String?
+  createdAt     DateTime @default(now())
+
+  @@index([orderId])
+}
+
+model Review {
+  id         String   @id @default(cuid())
+  product    Product  @relation(fields: [productId], references: [id])
+  productId  String
+  customer   User     @relation(fields: [customerId], references: [id])
+  customerId String
+  rating     Int // 1-5
+  comment    String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  @@index([productId])
+}
+
+// Cookie-backed cart: the browser holds only the cart id, never prices.
+// Line prices are read from Product at render and at checkout, so a price
+// change is picked up instead of being frozen into the cart.
+//
+// TODO(cart): carts are not linked to User yet. To persist a cart across
+// devices, add an optional customerId here plus a merge step on login.
+model Cart {
+  id        String   @id @default(cuid())
+  coupon    Coupon?  @relation(fields: [couponId], references: [id])
+  couponId  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items CartItem[]
+
+  @@index([couponId])
+}
+
+model CartItem {
+  id        String   @id @default(cuid())
+  cart      Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  cartId    String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId String
+  quantity  Int
+  createdAt DateTime @default(now())
+
+  // One row per product per cart — adding the same product again bumps qty.
+  @@unique([cartId, productId])
+  @@index([cartId])
+  @@index([productId])
+}
+
+model Coupon {
+  id           String       @id @default(cuid())
+  code         String       @unique
+  description  String?
+  discountType DiscountType
+  // PERCENT: 0-100. FIXED: an amount in the store currency.
+  value        Decimal      @db.Decimal(10, 2)
+  minSubtotal  Decimal?     @db.Decimal(10, 2) // order must reach this to qualify
+  maxDiscount  Decimal?     @db.Decimal(10, 2) // cap, mainly for PERCENT coupons
+  startsAt     DateTime?
+  endsAt       DateTime?
+  usageLimit   Int? // total redemptions allowed; null = unlimited
+  usedCount    Int          @default(0)
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+
+  orders Order[]
+  carts  Cart[]
+
+  @@index([isActive])
+}
